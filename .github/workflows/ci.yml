@@ -1,0 +1,93 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+env:
+  APT_PACKAGES: >-
+    build-essential cmake ninja-build pkg-config
+    libopencv-dev libtesseract-dev libleptonica-dev tesseract-ocr-eng tesseract-ocr-fra
+    libgtest-dev nlohmann-json3-dev libcpp-httplib-dev
+  # Tesseract utilise OpenMP : sur de petites images, un seul thread est deux fois plus rapide (voir README).
+  OMP_THREAD_LIMIT: 1
+
+jobs:
+  build-test:
+    name: Compilation (avertissements = erreurs) et tests
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Dépendances
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends $APT_PACKAGES
+      - name: Configuration
+        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCARDSENSE_WARNINGS_AS_ERRORS=ON
+      - name: Compilation
+        run: cmake --build build
+      - name: Tests
+        run: ctest --test-dir build --output-on-failure
+      - name: Lecture d'un spécimen ICAO
+        run: ./build/cardsense parse "I<UTOD231458907<<<<<<<<<<<<<<<" "7408122F1204159UTO<<<<<<<<<<<6" "ERIKSSON<<ANNA<MARIA<<<<<<<<<<"
+      - name: Traitement par lots
+        run: |
+          ./build/cardsense_synth --out lot --count 6 --difficulty easy
+          ./build/cardsense lot lot --threads 2 --sortie resultats.jsonl
+          test "$(wc -l < resultats.jsonl)" -eq 6
+      - name: Service REST
+        run: |
+          ./build/cardsense_serveur --port 8080 --workers 2 &
+          SERVER_PID=$!
+          for i in $(seq 1 30); do curl -sf localhost:8080/api/sante && break; sleep 1; done
+          curl -sf "localhost:8080/api/exemple?niveau=facile" -o exemple.jpg
+          curl -sf -F image=@exemple.jpg localhost:8080/api/scan | tee scan.json
+          grep -q '"succes":true' scan.json
+          kill $SERVER_PID
+
+  sanitizers:
+    name: AddressSanitizer + UBSan
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends $APT_PACKAGES
+      - run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug -DCARDSENSE_SANITIZE=ON
+      - run: cmake --build build
+      - name: Tests sous sanitizers
+        env:
+          ASAN_OPTIONS: detect_leaks=0  # fuites internes de Tesseract / OpenCV hors de notre code
+          UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
+        run: ctest --test-dir build --output-on-failure
+
+  benchmark:
+    name: Benchmark sur cartes fictives
+    runs-on: ubuntu-24.04
+    needs: build-test
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends $APT_PACKAGES
+      - run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCARDSENSE_BUILD_TESTS=OFF && cmake --build build
+      - name: Mesures (résumé du job)
+        run: |
+          for moteur in svm cnn; do
+            ./build/cardsense_bench --count 30 --seed 42 --moteur $moteur >> "$GITHUB_STEP_SUMMARY"
+            echo >> "$GITHUB_STEP_SUMMARY"
+          done
+          ./build/cardsense_bench --count 30 --seed 42 --moteur tesseract --sans-viz >> "$GITHUB_STEP_SUMMARY"
+          echo >> "$GITHUB_STEP_SUMMARY"
+          ./build/cardsense_bench --count 10 --moteur cnn --debit 1,2,4 >> "$GITHUB_STEP_SUMMARY"
+
+  docker:
+    name: Image Docker
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t cardsense .
+      - name: Essai de l'image
+        run: |
+          docker run --rm cardsense parse "I<UTOD231458907<<<<<<<<<<<<<<<" "7408122F1204159UTO<<<<<<<<<<<6" "ERIKSSON<<ANNA<MARIA<<<<<<<<<<"
+          mkdir -p data
+          docker run --rm --entrypoint cardsense_synth -v "$PWD/data:/data" cardsense --out /data --count 3 --difficulty easy --fonts /opt/cardsense/assets
+          docker run --rm -v "$PWD/data:/data" cardsense scan /data/0000.jpg --json
+          docker run -d --name api -p 8080:8080 --entrypoint cardsense_serveur cardsense
+          for i in $(seq 1 30); do curl -sf localhost:8080/api/sante && break; sleep 1; done
+          curl -sf -F image=@data/0000.jpg localhost:8080/api/scan | grep -q '"succes":true'
+          docker rm -f api

@@ -1,0 +1,7 @@
+build*/
+dataset/
+debug/
+*.yml.gz
+compile_commands.json
+.cache/
+training/*.bin

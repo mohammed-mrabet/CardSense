@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CardSense – démo</title>
+<style>
+  :root {
+    --bg: #f4f5f7; --panel: #ffffff; --text: #1b2030; --muted: #5d6475; --line: #e2e5ec;
+    --accent: #1f5fbf; --ok: #1d8a4e; --ok-bg: #e5f5ec; --bad: #b3261e; --bad-bg: #fbe9e7; --warn: #8a5a00; --warn-bg: #fff4dc;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #12151c; --panel: #1b1f29; --text: #e8eaf0; --muted: #a0a7b8; --line: #2c3240;
+      --accent: #6ea2ff; --ok: #5fd08f; --ok-bg: #173325; --bad: #ff8a80; --bad-bg: #3a1c1a; --warn: #f3c56b; --warn-bg: #3a2f14; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; background: var(--bg); color: var(--text); }
+  header { padding: 22px 16px 8px; max-width: 1100px; margin: 0 auto; }
+  h1 { margin: 0; font-size: 24px; }
+  .sub { color: var(--muted); margin: 4px 0 0; }
+  main { max-width: 1100px; margin: 0 auto; padding: 8px 16px 40px; display: grid; gap: 16px; }
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 16px; }
+  .notice { background: var(--warn-bg); color: var(--warn); border-radius: 8px; padding: 8px 12px; font-size: 14px; }
+  .controls { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+  button, select, label.file { font: inherit; border-radius: 8px; border: 1px solid var(--line); padding: 8px 14px; background: var(--panel); color: var(--text); cursor: pointer; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  input[type=file] { display: none; }
+  .status { font-weight: 700; padding: 6px 12px; border-radius: 999px; display: inline-block; }
+  .status.ok { background: var(--ok-bg); color: var(--ok); }
+  .status.bad { background: var(--bad-bg); color: var(--bad); }
+  .images { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 12px; }
+  .images figure { margin: 0; }
+  .images img { width: 100%; border-radius: 8px; border: 1px solid var(--line); display: block; }
+  figcaption { color: var(--muted); font-size: 13px; margin-top: 4px; }
+  .grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 16px; }
+  table { width: 100%; border-collapse: collapse; font-size: 14px; }
+  th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { color: var(--muted); font-weight: 600; }
+  code, .mono { font-family: ui-monospace, "DejaVu Sans Mono", monospace; }
+  .mrz { font-family: ui-monospace, "DejaVu Sans Mono", monospace; background: var(--bg); padding: 10px; border-radius: 8px; overflow-x: auto; white-space: pre; font-size: 13px; }
+  .ok { color: var(--ok); } .bad { color: var(--bad); } .muted { color: var(--muted); }
+  .bar { display: flex; height: 12px; border-radius: 6px; overflow: hidden; background: var(--line); margin: 6px 0; }
+  .bar span { display: block; height: 100%; }
+  .legend { display: flex; flex-wrap: wrap; gap: 10px; font-size: 13px; color: var(--muted); }
+  .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 4px; vertical-align: middle; }
+  #busy { color: var(--muted); }
+  h2 { font-size: 17px; margin: 0 0 10px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>CardSense</h1>
+  <p class="sub">Lecture et vérification de la MRZ d'une carte d'identité (C++20, OpenCV, CNN ONNX, Tesseract)</p>
+</header>
+<main>
+  <div class="notice">Démonstration avec des <strong>cartes fictives</strong> (État « Utopia », code UTO). N'envoyez pas de vraie pièce d'identité : les photos sont traitées en mémoire et ne sont pas enregistrées, mais ce service est une démo.</div>
+
+  <section class="panel">
+    <div class="controls">
+      <select id="level" aria-label="Difficulté">
+        <option value="facile">Photo facile</option>
+        <option value="moyen" selected>Photo moyenne</option>
+        <option value="difficile">Photo difficile</option>
+      </select>
+      <button class="primary" id="generate">Générer une carte fictive et la lire</button>
+      <label class="file">Lire une image…<input type="file" id="file" accept="image/*"></label>
+      <span id="busy"></span>
+    </div>
+  </section>
+
+  <section class="panel" id="result" hidden>
+    <p id="status"></p>
+    <div class="images">
+      <figure><img id="photo" alt="Photo envoyée"><figcaption>Photo envoyée</figcaption></figure>
+      <figure><img id="detected" alt="Carte détectée"><figcaption>Carte détectée</figcaption></figure>
+      <figure><img id="card" alt="Carte redressée"><figcaption>Carte redressée, lignes de la MRZ</figcaption></figure>
+    </div>
+  </section>
+
+  <div class="grid2" id="details" hidden>
+    <section class="panel"><h2>Champs de la MRZ</h2><table id="fields"></table><div class="mrz" id="lines"></div></section>
+    <section class="panel"><h2>Contrôles</h2><table id="checks"></table><h2 style="margin-top:14px">Zone visuelle (texte imprimé)</h2><table id="visual"></table></section>
+    <section class="panel"><h2>Qualité de la photo</h2><table id="quality"></table></section>
+    <section class="panel"><h2>Temps de traitement</h2><div id="timings"></div></section>
+  </div>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const rows = (pairs) => pairs.map(([k, v]) => `<tr><th>${esc(k)}</th><td>${v}</td></tr>`).join('');
+
+async function scan(blob) {
+  $('busy').textContent = 'Lecture en cours…';
+  $('photo').src = URL.createObjectURL(blob);
+  const form = new FormData();
+  form.append('image', blob, 'photo.jpg');
+  try {
+    const res = await fetch('/api/scan?images=1', { method: 'POST', body: form });
+    show(await res.json());
+  } catch (e) {
+    $('busy').textContent = 'Erreur : ' + e.message;
+    return;
+  }
+  $('busy').textContent = '';
+}
+
+function show(r) {
+  $('result').hidden = false; $('details').hidden = false;
+  const ok = r.succes;
+  $('status').innerHTML = `<span class="status ${ok ? 'ok' : 'bad'}">${ok ? 'MRZ valide' : 'MRZ non valide'}</span>` +
+    (r.erreur ? ` <span class="muted">${esc(r.erreur)}</span>` : '') + ` <span class="muted">· moteur ${esc(r.moteur_retenu)}</span>`;
+  $('detected').src = r.images?.['02_carte_detectee'] || '';
+  $('card').src = r.images?.['06_mrz_lignes'] || '';
+  const m = r.mrz;
+  $('fields').innerHTML = m ? rows([
+    ['Format', esc(m.format)], ['Document', esc(m.type_document + ' / ' + m.etat_emetteur)], ['Numéro', `<code>${esc(m.numero_document)}</code>`],
+    ['Nom', esc(m.nom)], ['Prénoms', esc(m.prenoms)], ['Nationalité', esc(m.nationalite)], ['Sexe', esc(m.sexe)],
+    ['Naissance', esc(m.date_naissance)], ['Expiration', esc(m.date_expiration) + (m.expire ? ' <span class="bad">(expiré)</span>' : '')],
+  ]) : '<tr><td class="muted">Aucune MRZ lue.</td></tr>';
+  $('lines').textContent = m ? m.lignes.join('\n') : '';
+  const checks = (m?.controles || []).map(c => [c.champ, `<span class="${c.valide ? 'ok' : 'bad'}">${c.valide ? '✓' : '✗'}</span> lu ${esc(c.lu)}, attendu ${esc(c.attendu)}`]);
+  (m?.corrections_ocr || []).forEach(c => checks.push(['Correction', esc(c.raison) + (c.avant ? ` : <code>${esc(c.avant)}</code> → <code>${esc(c.apres)}</code>` : '')]));
+  $('checks').innerHTML = rows(checks) || '<tr><td class="muted">—</td></tr>';
+  const v = r.zone_visuelle;
+  $('visual').innerHTML = v ? rows(v.champs.map(f => [f.champ, `<span class="${f.statut === 'différent' ? (f.bloquant ? 'bad' : 'muted') : f.statut === 'illisible' ? 'muted' : 'ok'}">${esc(f.statut)}${f.statut === 'différent' && !f.bloquant ? ' (non bloquant : champ protégé par la MRZ)' : ''}</span> · imprimé « ${esc(f.imprime)} »`]))
+                            : '<tr><td class="muted">Pas de modèle de carte pour ce document.</td></tr>';
+  const q = r.qualite;
+  $('quality').innerHTML = q ? rows([
+    ['Netteté', q.nettete], ['Zones saturées', q.reflet_pourcentage + ' %'], ['Luminosité', q.luminosite], ['Largeur de la carte', q.largeur_carte_px + ' px'],
+    ['Verdict', q.acceptable ? '<span class="ok">acceptable</span>' : `<span class="bad">${q.problemes.map(esc).join('<br>')}</span>`],
+  ]) : '';
+  const t = r.temps_ms, parts = [['detection', '#4c7bd9'], ['redressement', '#7aa6f0'], ['localisation_mrz', '#2fa58b'], ['qualite', '#9bd3c2'], ['ocr', '#e0a43a'], ['zone_visuelle', '#c96a8a']];
+  const total = parts.reduce((s, [k]) => s + (t[k] || 0), 0) || 1;
+  $('timings').innerHTML = `<p><strong>${t.total} ms</strong> au total</p><div class="bar">` +
+    parts.map(([k, c]) => `<span style="width:${100 * (t[k] || 0) / total}%;background:${c}" title="${k}"></span>`).join('') + '</div>' +
+    '<div class="legend">' + parts.map(([k, c]) => `<span><i style="background:${c}"></i>${k.replace('_', ' ')} ${t[k] ?? 0} ms</span>`).join('') + '</div>';
+}
+
+$('generate').onclick = async () => {
+  $('busy').textContent = 'Génération…';
+  const res = await fetch('/api/exemple?niveau=' + $('level').value);
+  scan(await res.blob());
+};
+$('file').onchange = (e) => { if (e.target.files[0]) scan(e.target.files[0]); };
+</script>
+</body>
+</html>

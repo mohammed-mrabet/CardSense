@@ -1,0 +1,14 @@
+{
+  "nom": "Carte d'identité fictive d'Utopia (générée par cardsense_synth)",
+  "code_document": "ID",
+  "etat": "UTO",
+  "taille_reference": [1000, 631],
+  "mrz": [109, 450, 789, 167],
+  "champs": {
+    "nom": [244, 128, 440, 38],
+    "prenoms": [244, 186, 440, 38],
+    "date_naissance": [244, 244, 210, 38],
+    "numero_document": [244, 302, 230, 38],
+    "date_expiration": [552, 302, 210, 38]
+  }
+}

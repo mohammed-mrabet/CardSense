@@ -1,0 +1,6 @@
+{
+  "precision_validation": 0.9805,
+  "glyphes_entrainement": 14800,
+  "glyphes_validation": 3700,
+  "parametres": 126501
+}
